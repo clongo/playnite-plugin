@@ -112,6 +112,19 @@
                                 </DataGridTemplateColumn.CellEditingTemplate>
                             </DataGridTemplateColumn>
 
+                            <DataGridTemplateColumn Header="Saves Folder" Width="180">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock x:Name="Path" Text="{Binding Path=SavesFolder,UpdateSourceTrigger=PropertyChanged}" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                                <DataGridTemplateColumn.CellEditingTemplate>
+                                    <DataTemplate>
+                                        <Button Name="Browse" Click="Click_BrowseSavesFolder"/>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellEditingTemplate>
+                            </DataGridTemplateColumn>
+
                             <DataGridCheckBoxColumn Header="Auto-extract" Binding="{Binding AutoExtract}" />
                             <DataGridCheckBoxColumn Header="Enabled" Binding="{Binding Enabled}" />
                             <DataGridTextColumn Header="Mapping ID" IsReadOnly="True" Binding="{Binding MappingId}" />

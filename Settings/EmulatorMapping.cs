@@ -51,6 +51,7 @@ namespace RomM.Settings
         }
         public string PlatformId { get; set; }
         public string DestinationPath { get; set; }
+        public string SavesFolder { get; set; }
 
         public static IEnumerable<Emulator> AvailableEmulators => SettingsViewModel.Instance.PlayniteAPI.Database.Emulators?.OrderBy(x => x.Name) ?? Enumerable.Empty<Emulator>();
 
@@ -103,6 +104,17 @@ namespace RomM.Settings
 
         [JsonIgnore]
         [XmlIgnore]
+        public string SavesFolderResolved
+        {
+            get
+            {
+                var playnite = SettingsViewModel.Instance.PlayniteAPI;
+                return playnite.Paths.IsPortable ? SavesFolder?.Replace(ExpandableVariables.PlayniteDirectory, playnite.Paths.ApplicationPath) : SavesFolder;
+            }
+        }
+
+        [JsonIgnore]
+        [XmlIgnore]
         public string EmulatorBasePath => Emulator?.InstallDir;
 
         [JsonIgnore]
@@ -131,7 +143,9 @@ namespace RomM.Settings
             yield return $"{nameof(PlatformId)}: {PlatformId ?? "<Unknown>"}";
             yield return $"{nameof(Platform)}*: {Platform?.Name ?? "<Unknown>"}";
             yield return $"{nameof(DestinationPath)}: {DestinationPath ?? "<Unknown>"}";
+            yield return $"{nameof(SavesFolder)}: {SavesFolder ?? "<Unknown>"}";
             yield return $"{nameof(DestinationPathResolved)}*: {DestinationPathResolved ?? "<Unknown>"}";
+            yield return $"{nameof(SavesFolderResolved)}*: {SavesFolderResolved ?? "<Unknown>"}";
             yield return $"{nameof(EmulatorBasePathResolved)}*: {EmulatorBasePathResolved ?? "<Unknown>"}";
         }
     }

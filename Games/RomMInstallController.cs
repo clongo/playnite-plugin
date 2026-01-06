@@ -115,6 +115,11 @@ namespace RomM.Games
                     game.IsInstalled = true;
                     _romM.Playnite.Database.Games.Update(game);
 
+                    Logger.Debug($"Starting save sync for {Game.Name}.");
+
+                    //Sync saves
+                    await _romM.RomMSaveManager.SyncSavesAsync(Game, _watcherToken.Token);
+
                     InvokeOnInstalled(new GameInstalledEventArgs(new GameInstallationData()
                     {
                         InstallDirectory = installDir,

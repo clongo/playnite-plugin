@@ -66,6 +66,7 @@ namespace RomM
         public ILogger Logger => LogManager.GetLogger();
         public IPlayniteAPI Playnite { get; private set; }
         public SettingsViewModel Settings { get; private set; }
+        public RomMSaveManager RomMSaveManager { get; private set; }
 
         // Implementing Client adds ability to open it via special menu in playnite.
         public override LibraryClient Client { get; } = new RomMClient();
@@ -163,6 +164,8 @@ namespace RomM
                         case "play":
                             PlayniteApi.StartGame(game.Id);
                             break;
+                        //case "syncmetadata":
+
                     }
                 }
             }
@@ -172,6 +175,7 @@ namespace RomM
         {
             base.OnApplicationStarted(args);
             Settings = new SettingsViewModel(this, this);
+            RomMSaveManager = new RomMSaveManager(PlayniteApi, Settings, Logger);
             HttpClientSingleton.ConfigureBasicAuth(Settings.RomMUsername, Settings.RomMPassword);
             Playnite.UriHandler.RegisterSource("romm", HandleRommUri);
         }
@@ -288,7 +292,9 @@ namespace RomM
                         using (StreamReader reader = new StreamReader(body))
                         using (JsonTextReader jsonReader = new JsonTextReader(reader))
                         {
-                            var jsonResponse = JObject.Parse(reader.ReadToEnd());
+                            var json = reader.ReadToEnd();
+                            Logger.Debug(json);
+                            var jsonResponse = JObject.Parse(json);
                             roms = jsonResponse["items"].ToObject<List<RomMRom>>();
                         }
 
@@ -336,7 +342,8 @@ namespace RomM
                             MappingId = mapping.MappingId,
                             FileName = fileName,
                             DownloadUrl = $"{Settings.RomMHost}/api/roms/{item.Id}/content/{fileName}",
-                            IsMulti = item.Multi
+                            IsMulti = item.Multi,
+                            RomMId = item.Id
                         };
                         var gameId = info.AsGameId();
                         responseGameIDs.Add(gameId);
@@ -379,7 +386,14 @@ namespace RomM
                                     Name = "View in RomM",
                                     Path = $"{Settings.RomMHost}/rom/{item.Id}",
                                     IsPlayAction = false
-                                }
+                                },
+                                //new GameAction
+                                //{
+                                //    Type = GameActionType.URL,
+                                //    Name = "Reload Metadata",
+                                //    Path = $"playnite://romm/syncmetadata/{mapping.Platform.IgdbId}/{item.Id}",
+                                //    IsPlayAction = false
+                                //}
                             }
                         });
                     }

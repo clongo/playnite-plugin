@@ -1,4 +1,5 @@
 using Playnite.SDK;
+using RomM.Games;
 
 namespace RomM
 {
@@ -7,6 +8,7 @@ namespace RomM
 		ILogger Logger { get; }
 		IPlayniteAPI Playnite { get; }
 		Settings.SettingsViewModel Settings { get; }
+		RomMSaveManager RomMSaveManager { get; }
 		string GetPluginUserDataPath();
 	}
 }
