@@ -20,6 +20,7 @@ using Playnite.SDK.Events;
 using RomM.Games;
 using RomM.Models.RomM.Platform;
 using RomM.Models.RomM.Rom;
+using System.Threading;
 
 
 namespace RomM
@@ -70,6 +71,7 @@ namespace RomM
 
         // Implementing Client adds ability to open it via special menu in playnite.
         public override LibraryClient Client { get; } = new RomMClient();
+        protected CancellationTokenSource _watcherToken;
 
         public RomM(IPlayniteAPI api) : base(api)
         {
@@ -78,6 +80,12 @@ namespace RomM
             {
                 HasSettings = true
             };
+        }
+
+        public override void Dispose()
+        {
+            _watcherToken?.Cancel();
+            base.Dispose();
         }
 
         internal IList<RomMPlatform> FetchPlatforms()
@@ -198,6 +206,21 @@ namespace RomM
             uriBuilder.Query = query.ToString();
 
             return await HttpClientSingleton.Instance.GetAsync(uriBuilder.Uri);
+        }
+
+        public static async Task<HttpResponseMessage> PostFormData(string baseUrl, MultipartFormDataContent form, NameValueCollection queryParams)
+        {
+            var uriBuilder = new UriBuilder(baseUrl);
+            var query = HttpUtility.ParseQueryString(uriBuilder.Query);
+
+            foreach (string key in queryParams)
+            {
+                query[key] = queryParams[key];
+            }
+
+            uriBuilder.Query = query.ToString();
+
+            return await HttpClientSingleton.Instance.PostAsync(uriBuilder.Uri, form);
         }
 
         public override IEnumerable<GameMetadata> GetGames(LibraryGetGamesArgs args)
@@ -351,6 +374,15 @@ namespace RomM
                         // Check if the game is already installed
                         if (Playnite.Database.Games.Any(g => g.GameId == gameId))
                         {
+                            if (File.Exists(pathToGame))
+                            {
+                                //sync saves for installed game
+                                var game = Playnite.Database.Games.FirstOrDefault(g => g.GameId == gameId);
+                                if (game != null)
+                                {
+                                    Task.Run(async () => await RomMSaveManager.SyncSavesAsync(game, args.CancelToken), args.CancelToken);
+                                }
+                            }
                             continue;
                         }
 
@@ -469,6 +501,17 @@ namespace RomM
             {
                 Playnite.Notifications.Add(args.Game.GameId, $"Download of \"{args.Game.Name}\" is complete", NotificationType.Info);
             }
+        }
+
+        public override void OnGameStopped(OnGameStoppedEventArgs args)
+        {
+            //Sync saves
+            _watcherToken = new CancellationTokenSource();
+
+            Task.Run(async () =>
+            {
+                await RomMSaveManager.SyncSavesAsync(args.Game, _watcherToken.Token);
+            });
         }
     }
 }
