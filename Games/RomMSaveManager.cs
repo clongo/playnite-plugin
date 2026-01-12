@@ -30,7 +30,7 @@ namespace RomM.Games
     /// </summary>
     public class RomMSaveManager
     {
-        public static readonly string tsyncFileExtension = ".tsync";
+        public static readonly string tsyncFileExtension = ".rommtsync";
         public static readonly string tsyncDateFormat = "[yyyy-MM-dd HH-mm-ss-fff]";
         public static readonly string realTimeClockFileExtension = ".rtc";
         private IPlayniteAPI PlayniteApi { get; }
@@ -176,12 +176,25 @@ namespace RomM.Games
             string url = $"{Settings.RomMHost}/api/saves";
             HttpResponseMessage response = RomM.GetAsyncWithParams(url, queryParams).GetAwaiter().GetResult();
             response.EnsureSuccessStatusCode();
-            return ParseGetSavesResponse(gameInfo, response);
+            Logger.Debug($"Parsing response for rom {gameInfo.RomMId} saves.");
+            var saves = ParseSaveListResponse(response);
+
+            //filter saves to the specific emulator core to avoid issues with cross emulator play sessions
+            return saves.Where(s => s.Emulator == gameInfo.Mapping.EmulatorProfile.Name.ToLower()).ToList();
         }
 
-        private List<RomMSave> ParseGetSavesResponse(RomMGameInfo gameInfo, HttpResponseMessage response)
+        private RomMSave GetRomMSave(int saveId)
         {
-            Logger.Debug($"Parsing response for rom {gameInfo.RomMId} saves.");
+            // Make the request and get the response
+            string url = $"{Settings.RomMHost}/api/saves/{saveId}";
+            HttpResponseMessage response = RomM.GetAsync(url).GetAwaiter().GetResult();
+            response.EnsureSuccessStatusCode();
+            Logger.Debug($"Parsing response for save {saveId}.");
+            return ParseSaveResponse(response);
+        }
+
+        private List<RomMSave> ParseSaveListResponse(HttpResponseMessage response)
+        {
 
             // Assuming the response is in JSON format
             Stream body = response.Content.ReadAsStreamAsync().GetAwaiter().GetResult();
@@ -195,15 +208,11 @@ namespace RomM.Games
                 saves = jsonResponse.ToObject<List<RomMSave>>();
             }
 
-            //filter saves to the specific emulator core to avoid issues with cross emulator play sessions
-            saves = saves.Where(s => s.Emulator == gameInfo.Mapping.EmulatorProfile.Name.ToLower()).ToList();
-
             return saves;
         }
 
-        private RomMSave ParsePostSaveResponse(RomMGameInfo gameInfo, HttpResponseMessage response)
+        private RomMSave ParseSaveResponse(HttpResponseMessage response)
         {
-            Logger.Debug($"Parsing response for rom {gameInfo.RomMId} saves.");
 
             // Assuming the response is in JSON format
             Stream body = response.Content.ReadAsStreamAsync().GetAwaiter().GetResult();
@@ -223,12 +232,12 @@ namespace RomM.Games
         public DateTime GetRomMSaveDate(RomMSave romMSave)
         {
             // check the filename for a timestamp https://regex101.com/r/AyBRoz/2
-            var match = Regex.Match(romMSave.FileNameNoExt, @"^[^\[]*(?<timestamp>\[\d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}-\d{3}\])$", RegexOptions.Compiled);
-            if (match.Success)
-            {
-                var timestamp = match.Groups[1].Value;
-                return ParseTsyncFormat(timestamp);
-            }
+            //var match = Regex.Match(romMSave.FileNameNoExt, @"^[^\[]*(?<timestamp>\[\d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}-\d{3}\])$", RegexOptions.Compiled);
+            //if (match.Success)
+            //{
+            //    var timestamp = match.Groups[1].Value;
+            //    return ParseTsyncFormat(timestamp);
+            //}
 
             return romMSave.UpdatedAt.ToUniversalTime();
         }
@@ -298,66 +307,78 @@ namespace RomM.Games
             // check file exists
             if (saveFile != null && File.Exists(saveFile))
             {
-                DateTime localFileUpdateTime = new DateTime(File.GetLastWriteTimeUtc(saveFile).Ticks / 10000 * 10000, DateTimeKind.Utc); //milisecond precission
-                DateTime lastSyncTime = DateTime.MinValue;
+                DateTime currentLocalSaveTime = new DateTime(File.GetLastWriteTimeUtc(saveFile).Ticks / 10000 * 10000, DateTimeKind.Utc); //milisecond precission
+                DateTime lastServerSaveTime = DateTime.MinValue;
                 DateTime lastLocalSaveTime = DateTime.MinValue;
+                int targetSaveId = 0;
 
                 if(hasTsync)
                 {
                     var lines = File.ReadAllLines(tsyncFile);
-                    
-                    if(lines.Length > 0)
+
+                    if (lines.Length > 0)
                     {
-                        lastSyncTime = ParseTsyncFormat(lines[0]);
+                        int.TryParse(lines[0], out targetSaveId);
                     }
 
-                    if(lines.Length > 1)
+                    if (lines.Length > 1)
                     {
-                        lastLocalSaveTime = ParseTsyncFormat(lines[1]);
+                        lastServerSaveTime = ParseTsyncFormat(lines[1]);
+                    }
+
+                    if(lines.Length > 2)
+                    {
+                        lastLocalSaveTime = ParseTsyncFormat(lines[2]);
                     }
                 }
 
                 // does save need to be uploaded?
                 Logger.Debug($"Begin sync: {gameInfo.RomMId}");
-                Logger.Debug($"New Local Save Time: {localFileUpdateTime} Last Server Time: {lastSyncTime} Last Local Save Time: {lastLocalSaveTime}");
-                if (localFileUpdateTime > lastLocalSaveTime)
+                Logger.Debug($"New Local Save Time: {currentLocalSaveTime} Last Server Time: {lastServerSaveTime} Last Local Save Time: {lastLocalSaveTime}");
+                if (currentLocalSaveTime > lastLocalSaveTime)
                 {
                     Logger.Debug($"File needs upload: {gameInfo.RomMId}");
-                    var serverSaves = GetRomMSaves(gameInfo);
-
-                    if(serverSaves != null && serverSaves.Any())
+                    var overwrite = false;
+                    RomMSave latestSave = null;
+                    if(targetSaveId > 0)
                     {
-                        var latestSave = serverSaves.OrderByDescending(s => s.UpdatedAt).FirstOrDefault();
-                        var latestSaveDate = GetRomMSaveDate(latestSave);
+                        latestSave = GetRomMSave(targetSaveId);
+                        var currentServerSaveDate = GetRomMSaveDate(latestSave);
 
                         // check that the server save is the same timestamp as local if we don't have a tsync file
-                        if(!hasTsync && localFileUpdateTime == latestSaveDate)
+                        if(!hasTsync && currentLocalSaveTime == currentServerSaveDate)
                         {
                             // create the new tsync and skip the upload
                             Logger.Debug("Server matches local save.");
-                            WriteTsync(tsyncFile, localFileUpdateTime, latestSave);
+                            WriteTsync(tsyncFile, currentLocalSaveTime, latestSave);
                             return true;
                         }
 
+                        if (currentServerSaveDate == lastServerSaveTime) //no save update to the target save
+                            overwrite = true;
+
                         // 7. Check if the timestamp matches the tsync
-                        if(latestSaveDate > lastSyncTime)
+                        if(currentServerSaveDate > lastServerSaveTime)
                         {
                             // TBD Somehow show warning on game info page for user to resolve, for now log and continue
                             Logger.Warn($@"[tsync mismatch]: {gameInfo.RomMId} A new save file was created after the last sync was completed.
                                             Continuing with sync could result in lost save data.
-                                                Synced Server Save:  {lastSyncTime.ToString(tsyncDateFormat)}
-                                                New Server Save: {latestSaveDate.ToString(tsyncDateFormat)}
-                                                New Local Save:    {localFileUpdateTime.ToString(tsyncDateFormat)}");
+                                                Synced Server Save:  {lastServerSaveTime.ToString(tsyncDateFormat)}
+                                                New Server Save: {currentServerSaveDate.ToString(tsyncDateFormat)}
+                                                New Local Save:    {currentLocalSaveTime.ToString(tsyncDateFormat)}");
+
+                            overwrite = false;
                         }
                         // 8. Check current Date Modified UTC is > the latest server save
-                        if(latestSaveDate > localFileUpdateTime)
+                        if(currentServerSaveDate > currentLocalSaveTime)
                         {
                             // TBD Somehow show warning on game info page for user to resolve, for now log and continue
                             Logger.Warn($@"[save outdated]: {gameInfo.RomMId} A more recent save file exists on the server.
                                             Continuing with sync could result in lost save data.
-                                                New Server Save: {latestSaveDate.ToString(tsyncDateFormat)}
-                                                New Local Save:    {localFileUpdateTime.ToString(tsyncDateFormat)}");
+                                                New Server Save: {currentServerSaveDate.ToString(tsyncDateFormat)}
+                                                New Local Save:    {currentLocalSaveTime.ToString(tsyncDateFormat)}");
 
+                            overwrite = false;
                         }
                     }
                     // 9. Continue with upload process
@@ -365,7 +386,12 @@ namespace RomM.Games
                     //  9.1 Generate the new save filename {GameName} [yyyy-MM-dd hh-mm-ss-fff].ext
                     var gameName = Path.GetFileNameWithoutExtension(gameInfo.FileName);
                     var saveExt = Path.GetExtension(saveFile);
-                    var newSaveFileName = $"{gameName} {localFileUpdateTime.ToString(tsyncDateFormat)}{saveExt}";
+                    var newSaveFileName = $"{gameName} {currentLocalSaveTime.ToString(tsyncDateFormat)}{saveExt}";
+                    if (overwrite && latestSave != null)
+                    {
+                        //use the existing filename to overwrite the save
+                        newSaveFileName = latestSave?.FileName;
+                    }
                     //  9.2 POST the new save for the rom
 
                     using (var form = new MultipartFormDataContent())
@@ -391,10 +417,9 @@ namespace RomM.Games
                             response.EnsureSuccessStatusCode();
                             Logger.Debug($"Uploading complete {newSaveFileName}");
 
-                            var newSave = ParsePostSaveResponse(gameInfo, response);
-
+                            var newSave = ParseSaveResponse(response);
                             //  9.4 Update the tsync file with the same [yyyy-MM-dd hh-mm-ss-fff] as the file name for both values
-                            WriteTsync(tsyncFile, localFileUpdateTime, newSave);
+                            WriteTsync(tsyncFile, currentLocalSaveTime, newSave);
                         }
                     }
                 }
@@ -409,8 +434,10 @@ namespace RomM.Games
 
         private void WriteTsync(string tsyncFile, DateTime localFileUpdateTime, RomMSave newSave)
         {
+            // TODO convert this to json and class
             Logger.Debug($"Writing tsync for {newSave.FileNameNoTags}");
             var fileContents = new StringBuilder();
+            fileContents.AppendLine(newSave.Id.ToString());
             fileContents.AppendLine(GetRomMSaveDate(newSave).ToString(tsyncDateFormat));
             fileContents.AppendLine(localFileUpdateTime.ToString(tsyncDateFormat));
 
